@@ -1,0 +1,12 @@
+[submodule "esp32-cam"]
+	path = esp32-cam
+	url = https://github.com/chodec/bachelor-nbiot-esp32-cam.git
+[submodule "rpi-node"]
+	path = rpi-node
+	url = https://github.com/chodec/bachelor-nbiot-rpi-node.git
+[submodule "vps-gateway"]
+	path = vps-gateway
+	url = https://github.com/chodec/bachelor-nbiot-vps-gateway.git
+[submodule "aws-app"]
+	path = aws-app
+	url = https://github.com/chodec/bachelor-nbiot-aws-app.git
