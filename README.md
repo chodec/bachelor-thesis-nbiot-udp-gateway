@@ -8,7 +8,7 @@ A secure, low-power, and data-optimized distributed IoT system designed for auto
 
 The system is architected across multiple layers to decouple the low-power edge hardware from the central cloud backend using a custom asynchronous proxy gateway.
 
-![System Schematic](assets/system_schematic.png)
+![System Schematic](assets/process_flow.png)
 
 ### 1. Edge Layer (Hardware Nodes)
 * **Sensing Node (ESP32-CAM):** Operates primarily in a niez-energy `Deep Sleep` state. Upon activation by a passive infrared (PIR) motion sensor, it fires a hardware interrupt, initializes the camera sensor, and decodes the dynamic QR code from a user's mobile display locally using the embedded `Quirc` library (Edge Computing). The extracted token is then passed via local Wi-Fi to the concentrator.
@@ -29,17 +29,15 @@ The system is architected across multiple layers to decouple the low-power edge 
 ### Edge Sensing Node (ESP32-CAM & PIR AM312)
 The terminal wakes up upon thermal detection, captures the framebuffer into the external PSRAM, and triggers visual status feedback via indicator LEDs based on the server response.
 
-![ESP32-CAM Node](assets/esp32_cam_uploop.jpg)
+![ESP32-CAM Node](assets/esp32_cam.jpeg)
 
 ### Edge Cellular Gateway (Raspberry Pi 4 & Waveshare SIM7080G HAT)
 Handles serialization, AT command sequencing, and high-gain external antenna transmission over the NB-IoT network.
 
-![Raspberry Pi Node](assets/raspberry_pi_hat.jpg)
+![Raspberry Pi Node](assets/raspberry_waveshare.jpeg)
 
 ### Cloud Administration Dashboard
 A responsive Single Page Application (SPA) showcasing current occupancy status fetched asynchronously via the Fetch API from the cloud backend.
-
-![Web Dashboard](assets/web_dashboard.png)
 
 ---
 
