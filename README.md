@@ -4,7 +4,7 @@ A secure, low-power, and data-optimized distributed IoT system designed for auto
 
 ---
 
-## 🏗️ System Architecture
+## System Architecture
 
 The system is architected across multiple layers to decouple the low-power edge hardware from the central cloud backend using a custom asynchronous proxy gateway.
 
@@ -24,7 +24,7 @@ The system is architected across multiple layers to decouple the low-power edge 
 
 ---
 
-## 📷 Hardware Prototyping
+## Hardware Prototyping
 
 ### Edge Sensing Node (ESP32-CAM & PIR AM312)
 The terminal wakes up upon thermal detection, captures the framebuffer into the external PSRAM, and triggers visual status feedback via indicator LEDs based on the server response.
@@ -41,7 +41,7 @@ A responsive Single Page Application (SPA) showcasing current occupancy status f
 
 ---
 
-## 📊 Performance & Test Results
+## Performance & Test Results
 
 Empirical testing based on a sample size of **50 consecutive test cycles** yielded the following metrics:
 
