@@ -1,53 +1,165 @@
-# Distributed Vehicle Access System via NB-IoT and UDP Gateway
+# NB-IoT / UDP Gateway for a REST API
 
-A secure, low-power, and data-optimized distributed IoT system designed for automated vehicle access control using dynamic QR codes. This project demonstrates an end-to-end communication chain, converting raw, minimal binary UDP packets sent over a cellular Narrowband IoT (NB-IoT) network into structured HTTPS REST API requests processed within a serverless cloud environment.
+Bachelor's thesis prototype demonstrating a communication gateway between an NB-IoT/UDP device and a REST API. A QR-based vehicle access-control system serves as the integration scenario.
 
----
+The main purpose is **message conversion, transport and reliable processing of authorization requests** across a distributed IoT architecture. This is a functional prototype, not a production-ready parking barrier controller.
 
-## System Architecture
+## Architecture
 
-The system is architected across multiple layers to decouple the low-power edge hardware from the central cloud backend using a custom asynchronous proxy gateway.
+![Original system overview](assets/process_flow.png)
 
-![System Schematic](assets/process_flow.png)
+```text
+PIR sensors + ESP32-CAM (QR reader)
+           |
+           | Wi-Fi / TCP: newline-delimited JSON
+           v
+Raspberry Pi + SIM7080G modem
+           |
+           | NB-IoT / UDP: custom binary request
+           v
+Python asyncio gateway on VPS
+           |
+           | HTTPS / JSON
+           v
+Amazon API Gateway -> AWS Lambda -> Amazon DynamoDB
+           |
+           +-> Authorization result (reverse path)
+           +-> Public capacity API -> S3/CloudFront monitoring page
+```
 
-### 1. Edge Layer (Hardware Nodes)
-* **Sensing Node (ESP32-CAM):** Operates primarily in a niez-energy `Deep Sleep` state. Upon activation by a passive infrared (PIR) motion sensor, it fires a hardware interrupt, initializes the camera sensor, and decodes the dynamic QR code from a user's mobile display locally using the embedded `Quirc` library (Edge Computing). The extracted token is then passed via local Wi-Fi to the concentrator.
-* **Cellular Transmit Node (Raspberry Pi 4 + SIM7080G):** Acts as a local Edge Gateway. It serializes the text token into a hyper-optimized binary stream with a dedicated `Security Byte` to minimize transmission airtime. It manages the cellular connection using AT commands, sending the payload as an connectionless UDP datagram over the mobile operator's private APN (`Data over NAS` mechanism).
+The diagram above is an original project illustration. The text architecture and details below describe the **implemented** version.
 
-### 2. Integration Layer (Asynchronous VPS Gateway)
-* **Reverse Proxy Gateway (Debian 12 + Python 3 asyncio):** A secure, broad-band connected server acting as the single exposure point to the public internet. It asynchronously listens on a dedicated UDP port, verifies packet integrity and origin against a *Pre-Shared Key* (PSK), and drops unauthenticated traffic in under 1 ms. Upon validation, it transforms the raw binary data into a structured JSON object and forwards it as a secure HTTPS POST request to the cloud.
+### Components
 
-### 3. Cloud Layer (AWS Serverless Backend)
-* **Amazon API Gateway:** Secures the entry point by enforcing enterprise `X-API-Key` validation.
-* **AWS Lambda & Amazon DynamoDB:** A serverless function executes fully atomic ACID transactions (`transact_write_items`) to simultaneously check the Anti-Passback status of the user (`AuthorizedKeys` table) and safely increment/decrement the real-time capacity counter (`GarageCapacity` table).
-* **Web Administration (SPA):** A responsive frontend hosted on `Amazon S3` and distributed globally via `Amazon CloudFront` (CDN) to visualize real-time garage occupancy.
+| Component | Responsibility | Source |
+| --- | --- | --- |
+| ESP32-CAM | Detects motion on two PIR sensors, scans a QR code, sends an IN/OUT authorization request, displays the result using LEDs. | [ESP32-CAM firmware](https://github.com/chodec/bachelor-nbiot-esp32-cam) |
+| Raspberry Pi / SIM7080G | Accepts a single TCP/JSON request, constructs a binary message, operates the cellular modem with AT commands, handles retries and returns the status. | [Raspberry Pi node](https://github.com/chodec/bachelor-nbiot-rpi-node) |
+| VPS / UDP gateway | Validates the binary message, deduplicates requests, forwards them via HTTPS to AWS and encodes the binary response. | [VPS gateway](https://github.com/chodec/bachelor-nbiot-vps-gateway) |
+| AWS backend | Provides authorization, anti-passback, capacity updates, employee administration and public occupancy information. | [AWS application](https://github.com/chodec/bachelor-nbiot-aws-app) |
+| S3 / CloudFront frontend | Displays current garage occupancy. No graphical employee administration is implemented. | [Frontend source](https://github.com/chodec/bachelor-nbiot-aws-app/blob/main/fe/index.html) |
 
----
+## Hardware
 
-## Hardware Prototyping
+**Sensing terminal:** ESP32-CAM (AI Thinker), two AM312 PIR sensors (entry and exit) and red/green status LEDs. The PIR sensors initiate a QR scan; they do not prove that a vehicle physically crossed the entrance.
 
-### Edge Sensing Node (ESP32-CAM & PIR AM312)
-The terminal wakes up upon thermal detection, captures the framebuffer into the external PSRAM, and triggers visual status feedback via indicator LEDs based on the server response.
+![ESP32-CAM prototype](assets/esp32_cam.jpeg)
 
-![ESP32-CAM Node](assets/esp32_cam.jpeg)
+**Cellular edge node:** Raspberry Pi with a Waveshare SIM7080G modem/HAT, connecting to the mobile NB-IoT network and sending UDP datagrams to the VPS.
 
-### Edge Cellular Gateway (Raspberry Pi 4 & Waveshare SIM7080G HAT)
-Handles serialization, AT command sequencing, and high-gain external antenna transmission over the NB-IoT network.
+![Raspberry Pi and modem](assets/raspberry_waveshare.jpeg)
 
-![Raspberry Pi Node](assets/raspberry_waveshare.jpeg)
+## Message flow
 
-### Cloud Administration Dashboard
-A responsive Single Page Application (SPA) showcasing current occupancy status fetched asynchronously via the Fetch API from the cloud backend.
+1. A PIR sensor selects the requested direction (**IN** or **OUT**). The ESP32-CAM scans a QR code and sends a newline-terminated JSON message to the Raspberry Pi over local TCP.
+2. The Raspberry Pi creates a request identifier (UUIDv4) and encodes a binary UDP packet, then transmits it through the SIM7080G modem over NB-IoT.
+3. The VPS checks the packet type, device identifier, shared token, length and encoding, then converts the request into HTTPS/JSON for AWS.
+4. AWS Lambda applies authorization, anti-passback and capacity rules using DynamoDB transactional writes.
+5. The decision returns over the same chain, ending in **GRANTED**, **DENIED** or **ERROR** on the edge device.
 
----
+### Binary protocol (current version)
 
-## Performance & Test Results
+**Request:** `[message_type:1][device_id:2][shared_token:2][request_id:16][qr_length:1][qr_utf8:N]`
 
-Empirical testing based on a sample size of **50 consecutive test cycles** yielded the following metrics:
+- `message_type`: `0x11` (IN) or `0x12` (OUT)
+- `request_id`: UUIDv4, sent as 16 raw bytes
+- `qr_length`: unsigned 8-bit payload length (1–255 bytes)
+- Multibyte integer fields use big-endian order.
+- Total request size: **22 + N bytes** (54 bytes for a 32-byte QR identifier).
 
-* **System Reliability:** **98% success rate** (49/50 successful entry authorizations). The single packet loss within the UDP transport layer was gracefully handled by the edge application's built-in timeout, providing instant feedback to the user.
-* **End-to-End Latency ($T_{total}$):**
-  * **Warm State Lambda:** **2.1 to 2.8 seconds** (fully optimized flow under normal traffic).
-  * **Cold Start Lambda:** **3.1 to 3.6 seconds** (initial container allocation after prolonged inactivity).
+**Response:** `[0x03:1][status:1][request_id:16]` (18 bytes)
 
-The resulting latencies successfully satisfied all user experience (UX) non-functional requirements without impacting the overall traffic flow at logistical entry gates.
+- `0x00`: denied
+- `0x01`: granted
+- `0x02`: technical error
+
+The VPS also accepts the original protocol (`0x01` / `0x02`) for backward compatibility. The original packets do not carry a request ID and do not receive the new deduplication guarantees.
+
+### Lost responses and duplicate requests
+
+UDP does not guarantee delivery. The Raspberry Pi can resend a request **with the same UUID** when no definitive reply arrives. The VPS caches successful/denied decisions for up to 120 seconds and coalesces in-flight duplicates. The AWS backend additionally uses DynamoDB transaction client request tokens to limit duplicate state changes. These protections are time-bounded; they do not make delivery guaranteed.
+
+## REST API
+
+The AWS application exposes seven method/path combinations under `/qr-authorization-service`:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/qr-authorization-service` | Read occupancy and free capacity |
+| POST | `/qr-authorization-service` | Authorize IN/OUT |
+| GET | `/qr-authorization-service/admin/employees` | List employees |
+| POST | `/qr-authorization-service/admin/employees` | Create an employee |
+| GET | `/qr-authorization-service/admin/employees/{qr_id}` | Get employee details |
+| PATCH | `/qr-authorization-service/admin/employees/{qr_id}` | Update name or active status |
+| DELETE | `/qr-authorization-service/admin/employees/{qr_id}` | Deactivate access (soft delete) |
+
+A denied authorization is an application decision (HTTP 200 with `access: false`), not necessarily a transport error. API Gateway access restrictions and authorization settings are configured separately from the Lambda source; the presence of API-key headers in application code is not by itself proof of a complete security policy.
+
+## Running the Python components
+
+These commands are intended for the respective **already configured devices**, not to emulate the NB-IoT network on a desktop.
+
+### Raspberry Pi
+
+```bash
+python3 -m pip install pyserial python-dotenv
+python3 rpi_edge_node.py
+```
+
+Place the following **local-only** values in a non-committed `.env` file next to `authorization.py`:
+
+```dotenv
+VPS_IP=<your-vps-address>
+VPS_PORT=5000
+NB_IOT_APN=<operator-apn>
+SECRET_TOKEN=<shared-integer-token>
+```
+
+The modem is accessed through `/dev/serial0`; available serial ports and cellular network registration depend on the Raspberry Pi/modem setup.
+
+### VPS
+
+```bash
+python3 -m pip install aiohttp python-dotenv
+python3 gateway.py
+```
+
+Configure `.env` on the VPS (do not commit it):
+
+```dotenv
+LISTEN_IP=0.0.0.0
+LISTEN_PORT=5000
+AWS_ENDPOINT=<https-api-endpoint>
+AWS_API_KEY=<api-key>
+SECRET_TOKEN=<same-shared-integer-token>
+```
+
+The shared token must be explicitly configured on both the VPS and Raspberry Pi. **It is a short shared field, not encryption or cryptographic message authentication.** Use network and cloud-side access controls appropriate for the deployment. Never commit real tokens, API keys, Wi-Fi credentials or personal QR identifiers.
+
+### AWS
+
+The backend in `aws-app/be/backend.py` is deployed as an AWS Lambda function behind API Gateway. It requires the DynamoDB tables `AuthorizedKeys` and `GarageCapacity` plus the appropriate AWS IAM permissions and API Gateway configuration. The frontend is a static occupancy page in `aws-app/fe/index.html`.
+
+## Validation and limitations
+
+Functional and integration testing covered the end-to-end authorization path from ESP32-CAM through Raspberry Pi, NB-IoT, VPS and AWS. Observed scenarios include denial of a repeated IN request, granting a subsequent OUT request and updating the backend state. A separate controlled test simulated a lost UDP reply and checked retransmission with the same UUID and deduplicated processing at the gateway.
+
+**No measured large-sample reliability percentage or end-to-end latency benchmark is claimed.** In particular, the prototype does not independently confirm physical vehicle passage, does not include a production barrier actuator, does not provide a complete audit trail or protect against copying of a static QR token. Occupancy is updated based on accepted authorization events, not verified vehicle movements.
+
+## Repository layout
+
+This repository includes four Git submodules pointing to the component repositories. Clone them together:
+
+```bash
+git clone --recurse-submodules https://github.com/chodec/bachelor-thesis-nbiot-udp-gateway.git
+```
+
+If already cloned:
+
+```bash
+git submodule update --init --recursive
+```
+
+## Context
+
+Bachelor's thesis: *Návrh a implementace NB-IoT/UDP Gateway s převodem zpráv pro cílovou REST API aplikaci*. The implementation is intended to demonstrate the design and validation of a distributed IoT-to-REST integration gateway.
